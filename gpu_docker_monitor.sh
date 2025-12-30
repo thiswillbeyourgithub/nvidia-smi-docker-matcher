@@ -25,6 +25,16 @@ fi
 gpu_pids=$(nvidia-smi pmon -c 1 | tail -n+3 | awk '{print $2}')
 gpu_names=$(nvidia-smi pmon -c 1 | tail -n+3 | awk '{print $10}')
 
+# Get GPU memory usage per PID (in MB)
+# Create associative array mapping PID to memory usage
+declare -A pid_memory
+while IFS=, read -r pid mem; do
+    # Trim whitespace
+    pid=$(echo "$pid" | xargs)
+    mem=$(echo "$mem" | xargs)
+    pid_memory[$pid]="$mem"
+done < <(nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits)
+
 # Convert to arrays for parallel iteration
 readarray -t pid_array <<< "$gpu_pids"
 readarray -t name_array <<< "$gpu_names"
@@ -36,6 +46,7 @@ container_names=$($DOCKER_CMD ps --format '{{.Names}}')
 declare -a result_pids
 declare -a result_containers
 declare -a result_cmds
+declare -a result_memory
 
 # Iterate over each GPU process PID
 for i in "${!pid_array[@]}"; do
@@ -63,15 +74,17 @@ for i in "${!pid_array[@]}"; do
     result_pids+=("$pid")
     result_containers+=("${container_found:-N/A}")
     result_cmds+=("$process_name")
+    result_memory+=("${pid_memory[$pid]:-N/A}")
 done
 
 # Display results in a formatted table
-echo "PID       DOCKER_CONTAINER              PROCESS_CMD"
-echo "--------  ----------------------------  ------------------"
+echo "PID       DOCKER_CONTAINER              GPU_MEM_MB  PROCESS_CMD"
+echo "--------  ----------------------------  ----------  ------------------"
 
 for i in "${!result_pids[@]}"; do
-    printf "%-8s  %-28s  %s\n" \
+    printf "%-8s  %-28s  %-10s  %s\n" \
         "${result_pids[$i]}" \
         "${result_containers[$i]}" \
+        "${result_memory[$i]}" \
         "${result_cmds[$i]}"
 done
