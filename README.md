@@ -1,5 +1,11 @@
 # GPU Docker Monitor
 
+## Motivation
+
+When running multiple Docker containers with GPU access, `nvidia-smi` shows GPU processes but doesn't indicate which Docker container each process belongs to. This makes it difficult to manage GPU memory - if you need to free up VRAM, you can't easily identify which container to stop or restart. This script solves that problem by mapping GPU processes to their corresponding Docker containers.
+
+## Overview
+
 A simple bash script that maps GPU processes to their Docker containers, showing which containers are using GPU resources.
 
 ## Features
