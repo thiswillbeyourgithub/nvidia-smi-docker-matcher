@@ -11,7 +11,9 @@ A simple bash script that maps GPU processes to their Docker containers, showing
 ## Features
 
 - Maps GPU process PIDs to their Docker container names
-- Shows GPU memory usage per process
+- Shows GPU framebuffer memory usage (MB) per process, including display/render clients (not just CUDA compute processes)
+- Labels non-Docker processes as `(host)`
+- Sorts output by descending VRAM usage
 - Automatically detects whether sudo is needed for Docker commands
 - Clean tabular output for easy reading
 
@@ -33,17 +35,19 @@ Example output:
 ```
 PID       DOCKER_CONTAINER              GPU_MEM_MB  PROCESS_CMD
 --------  ----------------------------  ----------  ------------------
-12345     ml-training-container         8192        python
-67890     inference-service             4096        pytorch
+2949447   kokoro                        964         python3
+2892405   llama_cpp                     358         llama-server
+1681872   (host)                        214         Proton
+1858974   (host)                        12          Xorg
 ```
 
 ## How It Works
 
 The script:
-1. Uses `nvidia-smi pmon` to get GPU process information
-2. Uses `nvidia-smi --query-compute-apps` to get memory usage per process
-3. Checks each running Docker container to find which one contains each GPU process
-4. Displays results in a formatted table
+1. Uses `nvidia-smi pmon -s m` to get all GPU processes with their framebuffer memory usage in MB (covers CUDA, display, and render clients)
+2. Reads `/proc/<pid>/cgroup` to identify which Docker container each process belongs to without spawning a `docker top` per container
+3. Labels non-Docker processes as `(host)`
+4. Displays results sorted by descending VRAM usage in a formatted table
 
 ## License
 
@@ -51,4 +55,4 @@ This project is licensed under the AGPLv3 license.
 
 ## Development
 
-This tool was developed with assistance from [aider.chat](https://github.com/Aider-AI/aider/).
+This tool was developed with assistance from [Claude Code](https://claude.ai/code).
