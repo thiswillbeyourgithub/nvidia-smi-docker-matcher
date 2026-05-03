@@ -25,7 +25,7 @@ done < <($DOCKER_CMD ps --format '{{.ID}} {{.Names}}')
 # pmon -s m: columns are gpu, pid, type, fb(MB), ccl(MB), command
 readarray -t pmon_lines < <(nvidia-smi pmon -s m -c 1 | tail -n+3)
 
-declare -a result_pids result_containers result_cmds result_memory
+declare -a result_lines
 
 for line in "${pmon_lines[@]}"; do
     pid=$(awk '{print $2}' <<< "$line")
@@ -34,7 +34,7 @@ for line in "${pmon_lines[@]}"; do
 
     [[ -z "$pid" || "$pid" == "-" ]] && continue
 
-    container_found="N/A"
+    container_found="(host)"
 
     # cgroup v2: 0::/system.slice/docker-<full_id>.scope
     # cgroup v1: <n>:devices:/docker/<full_id>
@@ -44,23 +44,16 @@ for line in "${pmon_lines[@]}"; do
         container_id=$(grep -oP '(?<=docker[-/])[a-f0-9]{64}' <<< "$cgroup_content" | head -1 || true)
         if [[ -n "$container_id" ]]; then
             short_id="${container_id:0:12}"
-            container_found="${cid_to_name[$short_id]:-N/A}"
+            container_found="${cid_to_name[$short_id]:-(host)}"
         fi
     fi
 
-    result_pids+=("$pid")
-    result_containers+=("$container_found")
-    result_cmds+=("$process_name")
-    result_memory+=("${fb_mem:-N/A}")
+    result_lines+=("$(printf "%s\t%s\t%s\t%s" "$pid" "$container_found" "${fb_mem:--1}" "$process_name")")
 done
 
 echo "PID       DOCKER_CONTAINER              GPU_MEM_MB  PROCESS_CMD"
 echo "--------  ----------------------------  ----------  ------------------"
 
-for i in "${!result_pids[@]}"; do
-    printf "%-8s  %-28s  %-10s  %s\n" \
-        "${result_pids[$i]}" \
-        "${result_containers[$i]}" \
-        "${result_memory[$i]}" \
-        "${result_cmds[$i]}"
-done
+while IFS=$'\t' read -r pid container mem cmd; do
+    printf "%-8s  %-28s  %-10s  %s\n" "$pid" "$container" "$mem" "$cmd"
+done < <(printf '%s\n' "${result_lines[@]}" | sort -t$'\t' -k3 -rn)
