@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 
 # GPU Docker Process Monitor
-# This script maps GPU processes to their Docker containers
+# This script maps GPU processes to their Docker containers via /proc/<pid>/cgroup
 # Usage: ./gpu_docker_monitor.sh
 
 set -euo pipefail
 
-# Detect if sudo is needed for docker commands
-# Try docker ps without sudo first, if it fails, we need sudo
 DOCKER_CMD="docker"
 if ! docker ps >/dev/null 2>&1; then
     if sudo docker ps >/dev/null 2>&1; then
@@ -18,66 +16,50 @@ if ! docker ps >/dev/null 2>&1; then
     fi
 fi
 
-# Get GPU processes: PIDs and process names
-# nvidia-smi pmon -c 1 outputs process monitoring info
-# tail -n+3 skips the first 2 header lines
-# We extract PIDs (column 2) and process names (column 10)
-gpu_pids=$(nvidia-smi pmon -c 1 | tail -n+3 | awk '{print $2}')
-gpu_names=$(nvidia-smi pmon -c 1 | tail -n+3 | awk '{print $10}')
+# Build map: container_id (12-char prefix) -> container_name
+declare -A cid_to_name
+while IFS=' ' read -r cid name; do
+    cid_to_name["$cid"]="$name"
+done < <($DOCKER_CMD ps --format '{{.ID}} {{.Names}}')
 
-# Get GPU memory usage per PID (in MB)
-# Create associative array mapping PID to memory usage
+# Get GPU processes in one pass: gpu_idx, pid, process_name
 declare -A pid_memory
 while IFS=, read -r pid mem; do
-    # Trim whitespace
     pid=$(echo "$pid" | xargs)
     mem=$(echo "$mem" | xargs)
     pid_memory[$pid]="$mem"
 done < <(nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits)
 
-# Convert to arrays for parallel iteration
-readarray -t pid_array <<< "$gpu_pids"
-readarray -t name_array <<< "$gpu_names"
+readarray -t pmon_lines < <(nvidia-smi pmon -c 1 | tail -n+3)
 
-# Get all running docker container names
-container_names=$($DOCKER_CMD ps --format '{{.Names}}')
+declare -a result_pids result_containers result_cmds result_memory
 
-# Arrays to store results for table display
-declare -a result_pids
-declare -a result_containers
-declare -a result_cmds
-declare -a result_memory
+for line in "${pmon_lines[@]}"; do
+    pid=$(awk '{print $2}' <<< "$line")
+    process_name=$(awk '{print $10}' <<< "$line")
 
-# Iterate over each GPU process PID
-for i in "${!pid_array[@]}"; do
-    pid="${pid_array[$i]}"
-    process_name="${name_array[$i]}"
-    
-    # Skip empty PIDs (can happen with empty lines)
-    if [[ -z "$pid" || "$pid" == "-" ]]; then
-        continue
-    fi
-    
-    container_found=""
-    
-    # Check each docker container to see if it contains this PID
-    while IFS= read -r container; do
-        # docker top shows processes running in the container
-        # Check if our PID is in the container's process list
-        if $DOCKER_CMD top "$container" | grep -qw "$pid"; then
-            container_found="$container"
-            break
+    [[ -z "$pid" || "$pid" == "-" ]] && continue
+
+    container_found="N/A"
+
+    # cgroup v2: 0::/system.slice/docker-<full_id>.scope
+    # cgroup v1: <n>:devices:/docker/<full_id>
+    if [[ -r "/proc/$pid/cgroup" ]]; then
+        cgroup_content=$(cat "/proc/$pid/cgroup")
+        # Try to extract a 64-char hex container ID
+        container_id=$(grep -oP '(?<=docker[-/])[a-f0-9]{64}' <<< "$cgroup_content" | head -1 || true)
+        if [[ -n "$container_id" ]]; then
+            short_id="${container_id:0:12}"
+            container_found="${cid_to_name[$short_id]:-N/A}"
         fi
-    done <<< "$container_names"
-    
-    # Store results
+    fi
+
     result_pids+=("$pid")
-    result_containers+=("${container_found:-N/A}")
+    result_containers+=("$container_found")
     result_cmds+=("$process_name")
     result_memory+=("${pid_memory[$pid]:-N/A}")
 done
 
-# Display results in a formatted table
 echo "PID       DOCKER_CONTAINER              GPU_MEM_MB  PROCESS_CMD"
 echo "--------  ----------------------------  ----------  ------------------"
 
