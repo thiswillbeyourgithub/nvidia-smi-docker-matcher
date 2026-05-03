@@ -22,21 +22,15 @@ while IFS=' ' read -r cid name; do
     cid_to_name["$cid"]="$name"
 done < <($DOCKER_CMD ps --format '{{.ID}} {{.Names}}')
 
-# Get GPU processes in one pass: gpu_idx, pid, process_name
-declare -A pid_memory
-while IFS=, read -r pid mem; do
-    pid=$(echo "$pid" | xargs)
-    mem=$(echo "$mem" | xargs)
-    pid_memory[$pid]="$mem"
-done < <(nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits)
-
-readarray -t pmon_lines < <(nvidia-smi pmon -c 1 | tail -n+3)
+# pmon -s m: columns are gpu, pid, type, fb(MB), ccl(MB), command
+readarray -t pmon_lines < <(nvidia-smi pmon -s m -c 1 | tail -n+3)
 
 declare -a result_pids result_containers result_cmds result_memory
 
 for line in "${pmon_lines[@]}"; do
     pid=$(awk '{print $2}' <<< "$line")
-    process_name=$(awk '{print $10}' <<< "$line")
+    fb_mem=$(awk '{print $4}' <<< "$line")
+    process_name=$(awk '{print $6}' <<< "$line")
 
     [[ -z "$pid" || "$pid" == "-" ]] && continue
 
@@ -57,7 +51,7 @@ for line in "${pmon_lines[@]}"; do
     result_pids+=("$pid")
     result_containers+=("$container_found")
     result_cmds+=("$process_name")
-    result_memory+=("${pid_memory[$pid]:-N/A}")
+    result_memory+=("${fb_mem:-N/A}")
 done
 
 echo "PID       DOCKER_CONTAINER              GPU_MEM_MB  PROCESS_CMD"
